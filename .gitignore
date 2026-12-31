@@ -1,0 +1,7 @@
+/target
+/dist
+config.json
+history.json
+lyrics-cache/
+*.log
+*.tmp
