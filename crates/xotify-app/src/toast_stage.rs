@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::{
     Bounds, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgba, size, svg,
+    Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgba, svg,
 };
 use xotify_core::{
     config::{format_hhmm, now_ms},
@@ -1193,7 +1193,9 @@ impl Render for ToastStageView {
             let dw = (f32::from(vp.width) - target_w).abs();
             let dh = (f32::from(vp.height) - target_h).abs();
             if dw > 1.5 || dh > 1.5 {
-                window.resize(size(px(target_w), px(target_h)));
+                // Never call GPUI's window.resize() on the frameless WS_POPUP stage:
+                // gpui-pre-windows spawns an async SetWindowPos(..., SWP_NOMOVE) inflated by
+                // stale WS_OVERLAPPED border_offset, pushing the right edge off-screen.
                 crate::win_overlay::position_stage(
                     stage_hwnd,
                     cfg.position,

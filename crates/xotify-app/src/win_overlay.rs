@@ -40,12 +40,12 @@ mod win_impl {
                 WindowsAndMessaging::{
                     CallWindowProcW, EnumWindows, GetClassNameW, GetForegroundWindow,
                     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-                    IsIconic, IsWindow, IsWindowVisible, IsZoomed, SetForegroundWindow,
-                    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
-                    GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HTTRANSPARENT, HWND_TOPMOST,
-                    SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
-                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_NCHITTEST, WNDPROC, WS_CAPTION,
+                    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
+                    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                    SystemParametersInfoW, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HTTRANSPARENT,
+                    HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_NCHITTEST, WNDPROC, WS_CAPTION,
                     WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                     WS_EX_TOPMOST, WS_POPUP,
                 },
@@ -53,10 +53,23 @@ mod win_impl {
         },
     };
 
+    const WM_XOTIFY_SYNC_STAGE: u32 = WM_APP + 42;
+
+    #[derive(Clone, Copy)]
+    struct PendingStagePos {
+        pos: ToastPosition,
+        width_lp: f32,
+        height_lp: f32,
+        margin_x_lp: i32,
+        margin_y_lp: i32,
+        visible: bool,
+    }
+
     /// Logical-pixel rectangles of active cards/pills inside XotifyStage.
     /// Any point outside these rectangles returns `HTTRANSPARENT` so clicks and scroll-wheel
     /// pass straight through transparent margins and gaps to the underlying window.
     static STAGE_HIT_RECTS: OnceLock<Mutex<Vec<(f32, f32, f32, f32)>>> = OnceLock::new();
+    static PENDING_STAGE_POS: OnceLock<Mutex<Option<PendingStagePos>>> = OnceLock::new();
     static ORIG_STAGE_WNDPROC: AtomicIsize = AtomicIsize::new(0);
     static HOOKED_STAGE_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -73,6 +86,15 @@ mod win_impl {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if msg == WM_XOTIFY_SYNC_STAGE {
+            let pending = PENDING_STAGE_POS
+                .get()
+                .and_then(|slot| slot.lock().ok().and_then(|mut g| g.take()));
+            if let Some(p) = pending {
+                apply_stage_pos_now(hwnd, p);
+            }
+            return LRESULT(0);
+        }
         if msg == WM_NCHITTEST {
             let sx = (lparam.0 & 0xFFFF) as i16 as i32;
             let sy = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
@@ -279,20 +301,8 @@ mod win_impl {
         }
     }
 
-    pub fn position_stage(
-        raw_hwnd: isize,
-        pos: ToastPosition,
-        width_lp: f32,
-        height_lp: f32,
-        margin_x_lp: i32,
-        margin_y_lp: i32,
-        visible: bool,
-    ) {
-        if !is_valid_hwnd(raw_hwnd) {
-            return;
-        }
-        let hwnd = HWND(raw_hwnd as *mut c_void);
-        if !visible {
+    fn apply_stage_pos_now(hwnd: HWND, req: PendingStagePos) {
+        if !req.visible {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
@@ -300,15 +310,15 @@ mod win_impl {
         }
 
         let scale = dpi_scale(hwnd);
-        let w = (width_lp * scale).round().max(64.0) as i32;
-        let h = (height_lp * scale).round().max(48.0) as i32;
-        let mx = (margin_x_lp as f32 * scale).round() as i32;
-        let my = (margin_y_lp as f32 * scale).round() as i32;
+        let w = (req.width_lp * scale).round().max(64.0) as i32;
+        let h = (req.height_lp * scale).round().max(48.0) as i32;
+        let mx = (req.margin_x_lp as f32 * scale).round() as i32;
+        let my = (req.margin_y_lp as f32 * scale).round() as i32;
         let wa = work_area();
         let max_h = (wa.bottom - wa.top - my * 2).max(160);
         let h = h.min(max_h);
 
-        let (x, y) = match pos {
+        let (x, y) = match req.pos {
             ToastPosition::TopRight => (wa.right - w - mx, wa.top + my),
             ToastPosition::BottomRight => (wa.right - w - mx, wa.bottom - h - my),
             ToastPosition::TopCenter => (wa.left + (wa.right - wa.left - w) / 2, wa.top + my),
@@ -318,6 +328,15 @@ mod win_impl {
         let already_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
         unsafe {
             if already_visible {
+                let mut cur = RECT::default();
+                if GetWindowRect(hwnd, &mut cur).is_ok()
+                    && cur.left == x
+                    && cur.top == y
+                    && (cur.right - cur.left) == w
+                    && (cur.bottom - cur.top) == h
+                {
+                    return;
+                }
                 // Keep current Z-order within the topmost band so live updates (lyrics,
                 // progress, resizing) never jump above screenshot overlays or context menus.
                 let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
@@ -333,6 +352,51 @@ mod win_impl {
                 );
             }
         }
+    }
+
+    pub fn position_stage(
+        raw_hwnd: isize,
+        pos: ToastPosition,
+        width_lp: f32,
+        height_lp: f32,
+        margin_x_lp: i32,
+        margin_y_lp: i32,
+        visible: bool,
+    ) {
+        if !is_valid_hwnd(raw_hwnd) {
+            return;
+        }
+        let hwnd = HWND(raw_hwnd as *mut c_void);
+        let req = PendingStagePos {
+            pos,
+            width_lp,
+            height_lp,
+            margin_x_lp,
+            margin_y_lp,
+            visible,
+        };
+        // Defer SetWindowPos onto the HWND message queue so WM_SIZE runs outside any active
+        // GPUI App borrow (preventing GPUI's on_resize callback from being silently dropped).
+        if HOOKED_STAGE_HWND.load(Ordering::Relaxed) == raw_hwnd {
+            let slot = PENDING_STAGE_POS.get_or_init(|| Mutex::new(None));
+            if let Ok(mut guard) = slot.lock() {
+                let already_queued = guard.is_some();
+                *guard = Some(req);
+                drop(guard);
+                if !already_queued {
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(hwnd),
+                            WM_XOTIFY_SYNC_STAGE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+                return;
+            }
+        }
+        apply_stage_pos_now(hwnd, req);
     }
 
     /// Returns true when a fullscreen game, presentation, or borderless-fullscreen app

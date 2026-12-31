@@ -47,7 +47,7 @@ fn main() {
             // 1. Toast Stage Window (transparent, borderless, non-activating popup, hidden when idle)
             let stage_opts = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(-2000.), px(-2000.)),
+                    point(px(0.), px(0.)),
                     size(px(388.), px(120.)),
                 ))),
                 titlebar: Some(TitlebarOptions {
