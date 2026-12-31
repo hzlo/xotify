@@ -30,6 +30,7 @@ fn main() {
     if !tray::acquire_single_instance() {
         return;
     }
+    let is_autostart = std::env::args().any(|a| a == "--autostart");
 
     let (tray_tx, mut tray_rx) = mpsc::unbounded_channel::<TrayAction>();
     tray::start_tray(tray_tx);
@@ -163,6 +164,12 @@ fn main() {
                                 cx.notify();
                             });
                         }
+                        TrayAction::ToggleAutoStart => {
+                            let _ = tr_state.update(cx, |s, cx| {
+                                s.toggle_auto_start();
+                                cx.notify();
+                            });
+                        }
                         TrayAction::SendTestToast => {
                             let _ = tr_state.update(cx, |s, cx| {
                                 s.fire_next_demo();
@@ -228,33 +235,35 @@ fn main() {
             })
             .detach();
 
-            // Subtle startup ready toast after windows are settled
-            let boot_state = app_state.clone();
-            cx.spawn(async move |cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(280))
-                    .await;
-                let _ = boot_state.update(cx, |s, cx| {
-                    s.push_event(NotificationEvent {
-                        id: format!("boot-{}", now_ms()),
-                        source: ToastSource::System,
-                        group_key: Some("xotify:boot".into()),
-                        app_name: "Xotify".into(),
-                        app_id: None,
-                        badge_text: Some("已就绪".into()),
-                        title: "Xotify 已在托盘运行".into(),
-                        body: "按 Alt+N 或点击托盘图标打开历史与尺寸设置 · 右键卡片可直接关闭".into(),
-                        urgency: ToastUrgency::Success,
-                        ttl_ms: Some(4200),
-                        created_at_ms: now_ms(),
-                        activate_target: ActivateTarget::None,
-                        media: None,
-                        win_toast_id: None,
-                        dismiss_only: false,
+            // Subtle startup ready toast after windows are settled (skipped on silent --autostart boot)
+            if !is_autostart {
+                let boot_state = app_state.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(280))
+                        .await;
+                    let _ = boot_state.update(cx, |s, cx| {
+                        s.push_event(NotificationEvent {
+                            id: format!("boot-{}", now_ms()),
+                            source: ToastSource::System,
+                            group_key: Some("xotify:boot".into()),
+                            app_name: "Xotify".into(),
+                            app_id: None,
+                            badge_text: Some("已就绪".into()),
+                            title: "Xotify 已在托盘运行".into(),
+                            body: "按 Alt+N 或点击托盘图标打开历史与尺寸设置 · 右键卡片可直接关闭".into(),
+                            urgency: ToastUrgency::Success,
+                            ttl_ms: Some(4200),
+                            created_at_ms: now_ms(),
+                            activate_target: ActivateTarget::None,
+                            media: None,
+                            win_toast_id: None,
+                            dismiss_only: false,
+                        });
+                        cx.notify();
                     });
-                    cx.notify();
-                });
-            })
-            .detach();
+                })
+                .detach();
+            }
         });
 }

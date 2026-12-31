@@ -339,6 +339,7 @@ impl DrawerView {
         let pin_media = s.config.pin_media;
         let pin_agent = s.config.pin_agent;
         let fullscreen_dnd = s.config.fullscreen_dnd;
+        let auto_start = s.auto_start_enabled;
         let expand_mode = s.config.dock_expand_mode;
         let lyrics_mode = s.config.lyrics_mode;
         let lyrics_color = s.config.lyrics_color;
@@ -442,6 +443,14 @@ impl DrawerView {
             .mb(px(10.))
             .flex()
             .flex_col()
+            .child(make_row(
+                "sw-auto-start",
+                "开机自启",
+                "随 Windows 登录静默启动到托盘（写入当前用户启动项，免管理员权限）",
+                auto_start,
+                false,
+                |s| s.toggle_auto_start(),
+            ))
             .child(make_row(
                 "sw-fullscreen-dnd",
                 "全屏 / 游戏免打扰",

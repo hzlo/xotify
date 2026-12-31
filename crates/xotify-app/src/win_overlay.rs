@@ -11,9 +11,9 @@ mod win_impl {
         },
     };
     use windows::{
-        core::{BOOL, PCSTR},
+        core::{w, BOOL, PCSTR},
         Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+            Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
             Graphics::{
                 Dwm::{
                     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
@@ -24,7 +24,13 @@ mod win_impl {
                     MONITOR_DEFAULTTONEAREST,
                 },
             },
-            System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
+            System::{
+                LibraryLoader::{GetModuleHandleA, GetProcAddress},
+                Registry::{
+                    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+                    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+                },
+            },
             UI::{
                 HiDpi::GetDpiForWindow,
                 Shell::{
@@ -420,6 +426,90 @@ mod win_impl {
         }
     }
 
+    pub fn is_auto_start_enabled() -> bool {
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                None,
+                KEY_QUERY_VALUE,
+                &mut hkey,
+            ) != ERROR_SUCCESS
+            {
+                return false;
+            }
+            let mut size = 0u32;
+            let status = RegQueryValueExW(
+                hkey,
+                w!("Xotify"),
+                None,
+                None,
+                None,
+                Some(&mut size),
+            );
+            let _ = RegCloseKey(hkey);
+            status == ERROR_SUCCESS && size > 2
+        }
+    }
+
+    pub fn set_auto_start(enabled: bool) -> Result<(), String> {
+        unsafe {
+            let mut hkey = HKEY::default();
+            let open_err = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                None,
+                KEY_SET_VALUE,
+                &mut hkey,
+            );
+            if open_err != ERROR_SUCCESS {
+                return Err(format!("RegOpenKeyExW failed: {}", open_err.0));
+            }
+
+            let res = if enabled {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                let raw_path = exe.to_string_lossy();
+                let clean_path = raw_path.strip_prefix(r"\\?\").unwrap_or(&raw_path);
+                let cmd = format!("\"{clean_path}\" --autostart");
+                let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+                let bytes = std::slice::from_raw_parts(
+                    wide.as_ptr() as *const u8,
+                    wide.len() * std::mem::size_of::<u16>(),
+                );
+                let err = RegSetValueExW(hkey, w!("Xotify"), None, REG_SZ, Some(bytes));
+                if err == ERROR_SUCCESS {
+                    // Also clear any Task Manager disabled flag so re-enabling always takes effect
+                    let mut approved = HKEY::default();
+                    if RegOpenKeyExW(
+                        HKEY_CURRENT_USER,
+                        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"),
+                        None,
+                        KEY_SET_VALUE,
+                        &mut approved,
+                    ) == ERROR_SUCCESS
+                    {
+                        let _ = RegDeleteValueW(approved, w!("Xotify"));
+                        let _ = RegCloseKey(approved);
+                    }
+                    Ok(())
+                } else {
+                    Err(format!("RegSetValueExW failed: {}", err.0))
+                }
+            } else {
+                let err = RegDeleteValueW(hkey, w!("Xotify"));
+                if err == ERROR_SUCCESS || err == ERROR_FILE_NOT_FOUND {
+                    Ok(())
+                } else {
+                    Err(format!("RegDeleteValueW failed: {}", err.0))
+                }
+            };
+
+            let _ = RegCloseKey(hkey);
+            res
+        }
+    }
+
     pub fn position_drawer(raw_hwnd: isize, _width_lp: f32, visible: bool) {
         if !is_valid_hwnd(raw_hwnd) {
             return;
@@ -438,10 +528,18 @@ mod win_impl {
 
 #[cfg(windows)]
 pub use win_impl::{
-    apply_frameless_popup, find_own_hwnd, is_fullscreen_or_game_active, is_valid_hwnd,
-    position_drawer, position_stage, set_stage_hit_rects,
+    apply_frameless_popup, find_own_hwnd, is_auto_start_enabled, is_fullscreen_or_game_active,
+    is_valid_hwnd, position_drawer, position_stage, set_auto_start, set_stage_hit_rects,
 };
 
+#[cfg(not(windows))]
+pub fn is_auto_start_enabled() -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn set_auto_start(_enabled: bool) -> Result<(), String> {
+    Ok(())
+}
 #[cfg(not(windows))]
 pub fn is_fullscreen_or_game_active() -> bool {
     false

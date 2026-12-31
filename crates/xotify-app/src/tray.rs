@@ -2,6 +2,7 @@
 pub enum TrayAction {
     ToggleDrawer,
     ToggleCardsHidden,
+    ToggleAutoStart,
     SendTestToast,
     PeekMedia,
     ClearActive,
@@ -37,7 +38,8 @@ mod win_impl {
                     DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW,
                     LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
                     TrackPopupMenu, CS_HREDRAW, CS_VREDRAW, IDI_APPLICATION, LR_DEFAULTCOLOR,
-                    MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
+                    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, TPM_BOTTOMALIGN,
+                    TPM_LEFTALIGN, WM_APP,
                     WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
                     WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
                 },
@@ -54,6 +56,7 @@ mod win_impl {
 
     const CMD_TOGGLE_DRAWER: usize = 1001;
     const CMD_TOGGLE_HIDE: usize = 1006;
+    const CMD_TOGGLE_AUTO_START: usize = 1007;
     const CMD_TEST_TOAST: usize = 1002;
     const CMD_PEEK_MEDIA: usize = 1003;
     const CMD_CLEAR_ACTIVE: usize = 1004;
@@ -193,6 +196,13 @@ mod win_impl {
         };
         add(CMD_TOGGLE_DRAWER, "打开历史与设置 (Alt+N)");
         add(CMD_TOGGLE_HIDE, "隐藏 / 显示桌面卡片 (Alt+H)");
+        let auto_flags = if crate::win_overlay::is_auto_start_enabled() {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING | MF_UNCHECKED
+        };
+        let auto_wide: Vec<u16> = "开机自启".encode_utf16().chain(std::iter::once(0)).collect();
+        let _ = AppendMenuW(menu, auto_flags, CMD_TOGGLE_AUTO_START, PCWSTR(auto_wide.as_ptr()));
         add(CMD_TEST_TOAST, "发送测试通知");
         add(CMD_PEEK_MEDIA, "显示当前媒体卡片");
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -243,6 +253,10 @@ mod win_impl {
                 }
                 CMD_TOGGLE_HIDE => {
                     emit(TrayAction::ToggleCardsHidden);
+                    return LRESULT(0);
+                }
+                CMD_TOGGLE_AUTO_START => {
+                    emit(TrayAction::ToggleAutoStart);
                     return LRESULT(0);
                 }
                 CMD_TEST_TOAST => {

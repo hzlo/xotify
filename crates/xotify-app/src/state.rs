@@ -148,6 +148,7 @@ pub struct XotifyState {
     pub history: Vec<HistoryItem>,
     pub cards_hidden: bool,
     pub suppressed_by_fullscreen: bool,
+    pub auto_start_enabled: bool,
     pub drawer_open: bool,
     pub drawer_tab: DrawerTab,
     pub history_filter: Option<ToastSource>,
@@ -217,6 +218,7 @@ impl XotifyState {
             history,
             cards_hidden: false,
             suppressed_by_fullscreen: false,
+            auto_start_enabled: win_overlay::is_auto_start_enabled(),
             drawer_open: false,
             drawer_tab: DrawerTab::History,
             history_filter: None,
@@ -624,6 +626,12 @@ impl XotifyState {
             }
         }
         self.sync_stage_window();
+    }
+
+    pub fn toggle_auto_start(&mut self) {
+        let target = !self.auto_start_enabled;
+        let _ = win_overlay::set_auto_start(target);
+        self.auto_start_enabled = win_overlay::is_auto_start_enabled();
     }
 
     pub fn toggle_pin_media(&mut self) {
